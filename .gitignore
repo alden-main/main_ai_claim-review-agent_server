@@ -222,3 +222,6 @@ __marimo__/
 
 # 로컬 수집 원본 저장소
 .local-data/
+
+# 로컬 수집 작업 설정
+/ingestion.toml

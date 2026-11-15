@@ -38,6 +38,35 @@ CREATE TABLE IF NOT EXISTS artifact_source_evidence (
     verified_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (artifact_sha256, source_id, reference_url, comparison_sha256)
 );
+CREATE TABLE IF NOT EXISTS file_pipeline_runs (
+    id text PRIMARY KEY, source_id text NOT NULL, scope text NOT NULL,
+    input_path text NOT NULL, started_at timestamptz NOT NULL,
+    finished_at timestamptz, status text NOT NULL, total integer NOT NULL DEFAULT 0,
+    succeeded integer NOT NULL DEFAULT 0, failed integer NOT NULL DEFAULT 0,
+    completeness text NOT NULL DEFAULT 'unverified'
+);
+ALTER TABLE file_pipeline_runs ADD COLUMN IF NOT EXISTS data_type text NOT NULL DEFAULT 'fee';
+CREATE TABLE IF NOT EXISTS file_pipeline_items (
+    id text PRIMARY KEY, pipeline_run_id text NOT NULL REFERENCES file_pipeline_runs(id),
+    input_path text NOT NULL, collection_run_id text REFERENCES runs(id),
+    artifact_sha256 text REFERENCES artifacts(sha256), stage text NOT NULL,
+    status text NOT NULL, error_type text, error_message text, result jsonb,
+    started_at timestamptz NOT NULL, finished_at timestamptz
+);
+CREATE INDEX IF NOT EXISTS file_pipeline_items_run_idx ON file_pipeline_items (pipeline_run_id);
+CREATE TABLE IF NOT EXISTS reference_file_rows (
+    artifact_sha256 text NOT NULL REFERENCES artifacts(sha256), data_type text NOT NULL,
+    sheet text NOT NULL, row_number integer NOT NULL, mapping_version text NOT NULL,
+    row_type text NOT NULL, code text, name text, fields jsonb NOT NULL, cells jsonb NOT NULL,
+    PRIMARY KEY (artifact_sha256, data_type, sheet, row_number, mapping_version)
+);
+ALTER TABLE reference_file_rows ADD COLUMN IF NOT EXISTS review_reason text;
+CREATE TABLE IF NOT EXISTS reference_file_imports (
+    artifact_sha256 text NOT NULL REFERENCES artifacts(sha256), data_type text NOT NULL,
+    mapping_version text NOT NULL, report jsonb NOT NULL, imported_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (artifact_sha256, data_type, mapping_version)
+);
+CREATE INDEX IF NOT EXISTS reference_file_rows_code_idx ON reference_file_rows (data_type,code);
 CREATE TABLE IF NOT EXISTS fee_rows (
     artifact_sha256 text NOT NULL REFERENCES artifacts(sha256), sheet text NOT NULL,
     row_number integer NOT NULL, mapping_version text NOT NULL, status text NOT NULL,
@@ -75,7 +104,9 @@ class PostgresStore(RawStore):
             self.connection.execute("""INSERT INTO sources VALUES
                 ('SRC-01', '건강보험심사평가원', '공공데이터포털 API', 'https://www.data.go.kr/data/15021028/openapi.do', 'documented'),
                 ('SRC-02', '건강보험심사평가원', '심평원 자료실', 'https://www.hira.or.kr/rc/drug/insuadtcrtr/bbsView.do?brdBltNo=53217&brdScnBltNo=4&pgmid=HIRAA030069000400', 'candidate'),
-                ('SRC-03', '법제처', '국가법령정보센터', 'https://www.law.go.kr/', 'documented')
+                ('SRC-03', '법제처', '국가법령정보센터', 'https://www.law.go.kr/', 'documented'),
+                ('SRC-05', '건강보험심사평가원', '약제급여목록표 자료실', 'https://www.hira.or.kr/bbsDummyKR.do?pgmid=HIRAA030014050000&brdScnBltNo=4&brdBltNo=1711', 'candidate'),
+                ('SRC-06', '건강보험심사평가원', '보험인정기준 치료재료 자료실', 'https://www.hira.or.kr/rc/insu/insuadtcrtr/InsuAdtCrtrList.do?pgmid=HIRAA030069000400', 'candidate')
                 ON CONFLICT (id) DO NOTHING""")
 
     def collect_files(self, source_id: str, paths: list[Path], scope: str) -> str:
