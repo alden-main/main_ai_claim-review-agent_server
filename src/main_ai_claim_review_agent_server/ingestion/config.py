@@ -5,7 +5,7 @@ import json
 import tomllib
 from pathlib import Path
 
-from .cli import build_parser, execute_command
+from .cli import STATUS_COMMANDS, build_parser, execute_command
 
 # 명령별 위치 인자와 선택 인자. 키 이름은 TOML에서 사용하는 이름이다.
 COMMANDS = {
@@ -22,11 +22,11 @@ COMMANDS = {
     'file-reference-search': ((), {'kind': '--kind', 'code': '--code', 'name': '--name', 'artifact': '--artifact', 'limit': '--limit', 'offset': '--offset'}),
     'file-reference-review': ((), {'kind': '--kind', 'artifact': '--artifact', 'limit': '--limit', 'offset': '--offset'}),
     'file-report': (('run_id',), {}),
+    'hira-fee-watch': ((), {'recheck_days': '--recheck-days'}),
 }
 PATH_FIELDS = {'input', 'output', 'rows', 'report', 'files'}
-INTEGER_FIELDS = {'page', 'page_size', 'limit', 'offset'}
-DATABASE_COMMANDS = set(COMMANDS) - {'law-fetch', 'fee-pharmacy-fetch', 'fee-xlsx-extract'}
-STATUS_COMMANDS = {'collect', 'file-fee-ingest', 'file-reference-ingest'}
+INTEGER_FIELDS = {'page', 'page_size', 'limit', 'offset', 'recheck_days'}
+STORE_COMMANDS = set(COMMANDS) - {'law-fetch', 'fee-pharmacy-fetch', 'fee-xlsx-extract'}
 
 
 class _ConfigParser(argparse.ArgumentParser):
@@ -63,9 +63,9 @@ def _job_arguments(job: dict, base: Path, store: str | None, index: int) -> argp
     unknown = set(job) - {'command'} - set(positional) - set(options)
     if unknown:
         raise ValueError(f'{index}번 작업에 알 수 없는 설정이 있습니다: {", ".join(sorted(unknown))}')
-    if command in DATABASE_COMMANDS and not store:
-        raise ValueError(f'{index}번 DB 작업에는 pipeline.store가 필요합니다')
-    argv = (['--store', store] if store and command in DATABASE_COMMANDS else []) + [command]
+    if command in STORE_COMMANDS and not store:
+        raise ValueError(f'{index}번 작업에는 pipeline.store가 필요합니다')
+    argv = (['--store', store] if store and command in STORE_COMMANDS else []) + [command]
     for field in positional:
         if field not in job:
             raise ValueError(f'{index}번 작업에 {field} 설정이 필요합니다')
@@ -87,6 +87,8 @@ def _job_arguments(job: dict, base: Path, store: str | None, index: int) -> argp
             raise ValueError(f'{index}번 작업의 limit은 1~100이어야 합니다')
         if field == 'offset' and value < 0:
             raise ValueError(f'{index}번 작업의 offset은 0 이상이어야 합니다')
+        if field == 'recheck_days' and not 1 <= value <= 365:
+            raise ValueError(f'{index}번 작업의 recheck_days는 1~365여야 합니다')
         argv.extend([option, str(value)])
     try:
         return build_parser(_ConfigParser).parse_args(argv)

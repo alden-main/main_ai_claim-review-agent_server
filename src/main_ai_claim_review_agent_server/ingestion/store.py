@@ -13,6 +13,31 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def save_raw(root: Path, data: bytes) -> tuple[str, Path]:
+    """원본 바이트를 내용 해시 경로에 원자적으로 보관한다."""
+    digest = hashlib.sha256(data).hexdigest()
+    relative = Path("raw") / digest[:2] / digest
+    target = root / relative
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if not target.exists():
+        temporary = None
+        try:
+            with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as output:
+                temporary = Path(output.name)
+                output.write(data)
+            try:
+                os.link(temporary, target)
+                return digest, relative
+            except FileExistsError:
+                pass
+        finally:
+            if temporary is not None:
+                temporary.unlink(missing_ok=True)
+    if hashlib.sha256(target.read_bytes()).hexdigest() != digest:
+        raise OSError("기존 원본의 해시가 일치하지 않습니다")
+    return digest, relative
+
+
 class RawStore:
     """내용 해시로 원본을 보관하고 수집 관측과 실패 이력을 기록한다."""
 
@@ -93,28 +118,7 @@ class RawStore:
             없음. 저장 오류는 호출자에게 전달한다.
         """
         data = path.read_bytes()
-        digest = hashlib.sha256(data).hexdigest()
-        relative = Path("raw") / digest[:2] / digest
-        target = self.root / relative
-        target.parent.mkdir(parents=True, exist_ok=True)
-        if target.exists():
-            if hashlib.sha256(target.read_bytes()).hexdigest() != digest:
-                raise OSError("기존 원본의 해시가 일치하지 않습니다")
-        else:
-            # 임시 파일을 완전히 쓴 후 연결해 부분 원본이 남지 않게 한다.
-            temporary = None
-            try:
-                with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as output:
-                    temporary = Path(output.name)
-                    output.write(data)
-                try:
-                    os.link(temporary, target)
-                except FileExistsError:
-                    if hashlib.sha256(target.read_bytes()).hexdigest() != digest:
-                        raise OSError("기존 원본의 해시가 일치하지 않습니다")
-            finally:
-                if temporary is not None:
-                    temporary.unlink(missing_ok=True)
+        digest, relative = save_raw(self.root, data)
         with self.connection:
             self.connection.execute("INSERT OR IGNORE INTO artifacts VALUES (?, ?, ?)", (digest, len(data), str(relative)))
             self.connection.execute("INSERT INTO observations VALUES (?, ?, ?, ?, ?)", (uuid4().hex, run_id, digest, str(path), _now()))

@@ -8,9 +8,12 @@ from .fee_xlsx import MAPPING_VERSION, extract_workbook
 from .fee_search import normalize_fees, search_fees
 from .fee_api import FeeAPIError, fetch_pharmacy_page
 from .file_pipeline import pipeline_report, run_fee_files, run_files
+from .hira_watch import watch_hira_fees
 from .law import LawAPIError, fetch_rule
 from .postgres import PostgresStore
 from .reference_store import list_reference_review, search_reference_rows
+
+STATUS_COMMANDS = {"collect", "file-fee-ingest", "file-reference-ingest", "hira-fee-watch"}
 
 
 def build_parser(parser_type: type[argparse.ArgumentParser] = argparse.ArgumentParser) -> argparse.ArgumentParser:
@@ -22,7 +25,7 @@ def build_parser(parser_type: type[argparse.ArgumentParser] = argparse.ArgumentP
         명령별 입력 규칙이 등록된 파서.
     """
     parser = parser_type(
-        description="수동 확보 원본 수집",
+        description="공식 기준 원본 수집·처리",
         epilog="설정 파일 실행: python -m main_ai_claim_review_agent_server.ingestion --config ingestion.toml",
     )
     parser.add_argument("--store", type=Path, help="원본 및 카탈로그 저장 경로")
@@ -83,6 +86,10 @@ def build_parser(parser_type: type[argparse.ArgumentParser] = argparse.ArgumentP
     ref_review.add_argument("--offset", type=int, default=0)
     batch_report = commands.add_parser("file-report", help="파일 파이프라인 실행 보고")
     batch_report.add_argument("run_id")
+    watch = commands.add_parser("hira-fee-watch", help="심평원 의·치과 수가 공지 변경 보고")
+    watch.add_argument("--post-url", action="append", help="추가로 확인할 공개 게시물 URL (반복 가능)")
+    watch.add_argument("--recheck-days", type=int, default=30, help="마지막 발견 이후 게시물 재확인 기간")
+    watch.add_argument("--known-posts-only", action="store_true", help="지정한 게시물만 확인")
     return parser
 
 
@@ -101,6 +108,11 @@ def execute_command(args: argparse.Namespace) -> dict:
                                    code=args.code, category=args.category, name=args.name)
     if args.command == "law-fetch":
         return fetch_rule(args.rule_id, args.output)
+    if args.command == "hira-fee-watch":
+        if args.store is None:
+            raise ValueError("hira-fee-watch에는 --store가 필요합니다")
+        return watch_hira_fees(args.store, post_urls=args.post_url, recheck_days=args.recheck_days,
+                               known_posts_only=args.known_posts_only)
     if args.store is None:
         raise ValueError("DB 관련 명령에는 --store가 필요합니다")
     store = PostgresStore(args.store)
@@ -149,7 +161,7 @@ def main(argv: list[str] | None = None) -> None:
     print(json.dumps(result, ensure_ascii=False, indent=2, default=str))
     if args.command in ("law-fetch", "fee-pharmacy-fetch"):
         print("원본 등록은 collect 명령으로 수행하세요.")
-    if args.command in ("collect", "file-fee-ingest", "file-reference-ingest") and result["status"] != "COMPLETED":
+    if args.command in STATUS_COMMANDS and result["status"] != "COMPLETED":
         raise SystemExit(1)
 
 
